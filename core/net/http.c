@@ -1,4 +1,4 @@
-/* http.c - HTTPS to one server, on BearSSL (from Homebrew's http.c, made for requests with a body). */
+/* http.c - HTTPS to one server, on BearSSL (from Homebrew's http.c, made for requests with a body), or plain HTTP to one at home. */
 #include "util/util.h"
 #include "platform/platform.h"
 #include "net/net.h"
@@ -9,7 +9,7 @@
 #define LINE_CAP 2048u
 #define BODY_MOST 65536u                              /* a longer answer is not read to its end: the connection is closed */
 
-static struct { char origin[200], host[128], path[200]; u16 port; } g_srv;
+static struct { char origin[200], host[128], path[200]; u16 port; int plain; } g_srv;
 static char g_token[80];
 static int (*g_stopped)(void);
 static u32 g_patience = 60000u, g_t0;
@@ -32,6 +32,7 @@ const char *http_origin(void) { return g_srv.origin; }
 const char *http_base_path(void) { return g_srv.path; }
 const char *http_host(void) { return g_srv.host; }
 u16 http_port(void) { return g_srv.port; }
+int http_plain(void) { return g_srv.plain; }
 
 /* A certificate is judged by the clock, and the unit's may be wrong. This only catches what cannot be: before this program
  * was made, or after the last of the roots it knows has ended. */
@@ -44,16 +45,17 @@ int clock_wrong(void)
 int http_server(const char *u)
 {
   u32 i = 0, port = 0;
-  const char *p = u + 8;
+  int plain = st_istarts(u, "http://");
+  const char *p = u + (plain ? 7 : 8);
   memset(&g_srv, 0, sizeof g_srv);                    /* "": no server */
-  if (!st_istarts(u, "https://")) return 0;
+  if (!plain && !st_istarts(u, "https://")) return 0;
   while (*p && *p != '/' && *p != ':') {
     if (i + 1 >= sizeof g_srv.host || (u8)*p <= ' ' || *p == '@' || *p == '?' || *p == '#') return 0;
     g_srv.host[i++] = *p++;
   }
   g_srv.host[i] = 0;
-  g_srv.port = 443;
-  if (!i) return 0;
+  g_srv.port = plain ? 80 : 443;
+  if (!i || (plain && !home_ip(g_srv.host))) return 0;
   if (*p == ':') {
     for (p++; st_isdigit(*p); p++) { port = port * 10 + (u32)(*p - '0'); if (port > 65535) return 0; }
     if (!port) return 0;
@@ -63,6 +65,39 @@ int http_server(const char *u)
   for (i = 0; i < (u32)(p - u); i++) g_srv.origin[i] = i < 8 ? st_lower(u[i]) : u[i];
   g_srv.origin[i] = 0;
   st_copy(g_srv.path, sizeof g_srv.path, p);
+  g_srv.plain = plain;
+  return 1;
+}
+
+/* "192.168.1.20", with or without http://, a port and a path -> "http://192.168.1.20:8080/files/" (8080: tusd's own port).
+ * 1: done, 0: it is no address of a home network */
+static int home_text(char *out, u32 cap, const char *in)
+{
+  char host[20];
+  u32 n = 0, i;
+  if (st_istarts(in, "https://")) return 0;
+  if (st_istarts(in, "http://")) in += 7;
+  while (in[n] && in[n] != ':' && in[n] != '/' && in[n] != ' ') n++;
+  if (!n || n >= sizeof host || st_len(in) + 24u >= cap) return 0;
+  st_copy(host, n + 1, in);
+  if (!home_ip(host)) return 0;
+  st_copy(out, cap, "http://"); st_cat(out, cap, host);
+  if (in[n] == ':') {
+    u32 port = 0;
+    for (i = n + 1; st_isdigit(in[i]) && i < n + 7; i++) port = port * 10 + (u32)(in[i] - '0');
+    if (!port || port > 65535) return 0;
+    st_fmt(out + st_len(out), cap - st_len(out), ":%u", port);
+    n = i;
+  } else st_cat(out, cap, ":8080");
+  for (i = st_len(in); i > n && in[i - 1] == ' '; ) i--;
+  if (i > n && in[n] != '/') return 0;
+  if (i <= n + 1) { st_cat(out, cap, "/files/"); return 1; }
+  for (; n < i; n++) {
+    u32 l = st_len(out);
+    if ((u8)in[n] <= ' ' || (u8)in[n] >= 127) return 0;
+    out[l] = in[n]; out[l + 1] = 0;
+  }
+  if (out[st_len(out) - 1] != '/') st_cat(out, cap, "/");
   return 1;
 }
 
@@ -71,7 +106,8 @@ const char *http_server_text(char *out, u32 cap, const char *in)
 {
   u32 n, i, dots = 0;
   while (*in == ' ') in++;
-  if (st_istarts(in, "http://")) return "The address has to begin with https://. Without it the logs and the token could be read on the way.";
+  if (home_text(out, cap, in)) return 0;
+  if (st_istarts(in, "http://")) return "Without https:// only an address at home works, such as 192.168.1.20. Elsewhere the logs could be read on the way.";
   st_copy(out, cap, st_istarts(in, "https://") ? "" : "https://");
   if (st_len(out) + st_len(in) + 8u >= cap) return "The address is too long.";
   st_cat(out, cap, in);
@@ -165,12 +201,13 @@ int http_open(http_res *res)
   u8 seed[32];
   u32 days, secs, unix_now;
   int code = 0;
-  char why[160] = "", permit[160] = "";
+  char why[160] = "", permit[160] = "", host[140];
   if (g_c.sock >= 0) return 0;
   g_t0 = pl_ticks();
   memset(res, 0, sizeof *res);
-  if (!g_ntas) return fail(res, NET_CERT, "no trusted certificate roots are loaded (cacert.pem)");
-  permit_acquire(g_srv.host, permit, sizeof permit);  /* refused: try all the same, the firewall rule alone may do */
+  if (!g_srv.plain && !g_ntas) return fail(res, NET_CERT, "no trusted certificate roots are loaded (cacert.pem)");
+  if (g_srv.plain) st_fmt(host, sizeof host, "%s:%u", g_srv.host, (u32)g_srv.port); else st_copy(host, sizeof host, g_srv.host);
+  permit_acquire(host, permit, sizeof permit);        /* refused: try all the same, the firewall rule alone may do */
   g_t0 = pl_ticks();
   g_c.sock = pl_connect(g_srv.host, g_srv.port, CONNECT_TIMEOUT, &code, why, sizeof why);
   if (g_c.sock < 0) {
@@ -178,6 +215,7 @@ int http_open(http_res *res)
     return fail(res, code == 10013 ? NET_BLOCKED : code == 11001 || code == 11002 || code == 11004 ? NET_NAME
                      : code == 10050 || code == 10051 || code == 10065 ? NET_ROUTE : NET_SILENT, why);
   }
+  if (g_srv.plain) { res->trouble = NET_OK; return 0; }
   g_c.sc = pl_alloc(sizeof *g_c.sc);
   g_c.xc = pl_alloc(sizeof *g_c.xc);
   g_c.iobuf = pl_alloc(BR_SSL_BUFSIZE_BIDI);
@@ -201,7 +239,7 @@ int http_open(http_res *res)
 void http_tls_text(char *out, u32 cap)
 {
   br_ssl_session_parameters p;
-  if (!g_c.sc) { st_copy(out, cap, "not connected"); return; }
+  if (!g_c.sc) { st_copy(out, cap, g_srv.plain ? "not encrypted" : "not connected"); return; }
   br_ssl_engine_get_session_parameters(&g_c.sc->eng, &p);
   st_fmt(out, cap, "%s, %s (0x%04x)", p.version == BR_TLS12 ? "TLS 1.2" : "older TLS",
          p.cipher_suite == BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 ? "ECDHE-ECDSA-AES128-GCM-SHA256"
@@ -211,10 +249,22 @@ void http_tls_text(char *out, u32 cap)
 
 /* ---- the answer ------------------------------------------------------------------ */
 
+static int put(const void *p, u32 n)
+{
+  const u8 *b = p;
+  if (!g_srv.plain) return br_sslio_write_all(&g_c.io, p, n) < 0;
+  while (n) {
+    int r = low_write(0, b, n);
+    if (r <= 0) return 1;
+    b += r; n -= (u32)r;
+  }
+  return 0;
+}
+
 static int rd_byte(void)
 {
   if (g_c.pos >= g_c.len) {
-    int n = br_sslio_read(&g_c.io, g_c.in, sizeof g_c.in);
+    int n = g_srv.plain ? low_read(0, g_c.in, sizeof g_c.in) : br_sslio_read(&g_c.io, g_c.in, sizeof g_c.in);
     if (n <= 0) return -1;
     g_c.pos = 0; g_c.len = (u32)n;
   }
@@ -287,14 +337,14 @@ void http_request(const char *method, const char *path, const char *headers, con
   sb_init(&b);
   sb_str(&b, method); sb_str(&b, " "); sb_str(&b, path);
   sb_str(&b, " HTTP/1.1\r\nHost: "); sb_str(&b, g_srv.host);
-  if (g_srv.port != 443) sb_fmt(&b, ":%u", (u32)g_srv.port);
+  if (g_srv.port != (g_srv.plain ? 80 : 443)) sb_fmt(&b, ":%u", (u32)g_srv.port);
   sb_str(&b, "\r\nUser-Agent: VolvoLogger/1.0\r\nTus-Resumable: 1.0.0\r\n");
   if (g_token[0]) { sb_str(&b, "Authorization: Bearer "); sb_str(&b, g_token); sb_str(&b, "\r\n"); }
   if (headers) sb_str(&b, headers);
   if (body || !(st_eq(method, "HEAD") || st_eq(method, "OPTIONS"))) sb_fmt(&b, "Content-Length: %u\r\n", n);
   sb_str(&b, "\r\n");
   if (b.failed) { sb_free(&b); fail(res, NET_MEMORY, "out of memory"); return; }
-  bad = br_sslio_write_all(&g_c.io, b.p, b.len) < 0 || (n && br_sslio_write_all(&g_c.io, body, n) < 0) || br_sslio_flush(&g_c.io) < 0;
+  bad = put(b.p, b.len) || (n && put(body, n)) || (!g_srv.plain && br_sslio_flush(&g_c.io) < 0);
   memset(b.p, 0, b.len);
   sb_free(&b);
   if (bad) { broken(res, "sending"); return; }

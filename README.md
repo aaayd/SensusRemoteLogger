@@ -11,16 +11,38 @@ sends logs from a USB stick. After a lost connection or a power cut it goes on w
 >
 > **Leave "Start with the car" off** until the app has worked well in your car for a while. Do not use the app while driving.
 >
-> Logs can contain private things. They go to the server you enter, and nowhere else.
+> Logs can contain private things. They go to the server you enter, and nowhere else. To a server at home they go unencrypted.
 
 > [!IMPORTANT]
 > **This project is not affiliated with Volvo in any way**, and **no Volvo VBF files or firmware are included or will be provided.**
 
 ## 1. Set up your server
 
-There is no server in the app: everybody uses their own. You need a Linux computer that is always on, and a domain name that points to it.
-[tusd](https://github.com/tus/tusd/releases) receives the logs. [nginx](https://nginx.org/) stands in front of it for HTTPS and to check your
-token, which tusd cannot do by itself.
+There is no server in the app: everybody uses their own. [tusd](https://github.com/tus/tusd/releases) receives the logs. There are two ways:
+
+| | At home | From anywhere |
+|---|---|---|
+| Uploads | only while the car is on your home Wi-Fi; until then the logs wait in the car | wherever the car has internet |
+| You need | a computer at home with tusd | also a domain name, nginx and open ports |
+| Protection | **none**: not encrypted, and anyone on your network can upload to it | HTTPS and a token |
+
+### At home
+
+Start tusd on the computer. The logs are saved in the folder `logs`:
+
+```sh
+tusd -port 8080 -upload-dir ./logs -disable-download -disable-termination
+```
+
+If the computer's firewall asks, allow it for your home network only. Do not open the port to the internet. Find the computer's address in your
+network, such as `192.168.1.20`, and have your router always give it the same one. That is all: go on with [step 2](#2-install-the-app).
+
+**Not yet tried in a car:** whether the car lets an app connect to a computer in your home network is not known.
+
+### From anywhere
+
+You need a Linux computer that is always on, and a domain name that points to it. [nginx](https://nginx.org/) stands in front of tusd for HTTPS and to check
+your token, which tusd cannot do by itself.
 
 **Make a token.** It is the password of your car: 16 small letters, a to z. This makes one:
 
@@ -72,13 +94,23 @@ curl -s -o /dev/null -w "%{http_code}\n" -X OPTIONS -H "Tus-Resumable: 1.0.0" -H
 
 ## 2. Install the app
 
-You need [Homebrew](https://github.com/aaayd/SPAppstore) on the head unit. Open **Homebrew**, find **RemoteLogger** in the list, and install it.
+With [Homebrew](https://github.com/aaayd/SPAppstore) on the head unit: open **Homebrew**, find **RemoteLogger** in the list, and install it.
+
+Without Homebrew:
+
+1. Download the `.vbf` from the [latest release](../../releases/latest) and copy it to the **root** of a USB stick formatted as **FAT32**. Remove
+   any other `.vbf` files from the stick.
+2. Plug the stick into the car. The car offers a **Gracenote** update. That is this app: install it.
+3. Leave the stick in, lock the car and leave it for **4-5 minutes**. Then turn the car back on and check that **RemoteLogger** is among your apps.
+
+If the car says that a newer version is installed, [build it yourself](#build-it-yourself) with higher letters.
 
 ## 3. Connect the two
 
 1. Open **RemoteLogger**, then **Settings**.
-2. **Log server**: enter your domain, such as `logs.example.com`. The app adds `https://` and `/files/` by itself.
-3. **Token**: enter your 16 letters.
+2. **Log server**: enter your domain, such as `logs.example.com`, or at home the computer's address, such as `192.168.1.20`. The app adds the rest
+   by itself: `https://` and `/files/`, or at home `http://`, port 8080 and `/files/`.
+3. **Token**: enter your 16 letters. At home you need none.
 
 The app says **Connected** when it works. If it does not, it says why.
 

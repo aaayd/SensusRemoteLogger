@@ -1,7 +1,8 @@
 /* permit_view.h - the view's side of the network permit (core/net/permit.h says what it is for).
  *
  * Calls the unit's network framework in this order and with these arguments (docs/internet.md in SPAppstore):
- *   SetOnEventCallback(callback, 100), RequestStreamConnection("https://<host>:443/", 1, 0, ""),
+ *   SetOnEventCallback(callback, 100), RequestStreamConnection("https://<host>:443/", 1, 0, ""), or "http://<address>:<port>/" for a
+ *   server at home,
  *   RequestStreamControl(0); then status 0 in the callback, or two seconds without any, is a grant.
  *   Giving it back: RequestStreamControl(1), SetOffEventCallback().
  * tick() must run on the thread that made the application object. The framework's calls come in
@@ -81,9 +82,11 @@ private:
       return;
     }
     char url[300];
-    unsigned n = put(url, 0, "https://");
+    bool home = false;                                   /* with a port in it: a server in the home network, without TLS */
+    for (unsigned i = 0; host[i]; i++) if (host[i] == ':') home = true;
+    unsigned n = put(url, 0, home ? "http://" : "https://");
     n = put(url, n, host);
-    n = put(url, n, ":443/");
+    n = put(url, n, home ? "/" : ":443/");
     stream_text u = { url, n }, none = { "", 0 };
     int r = calls->connect(core, &u, 1, 0, &none);       /* 1: accepted */
     log("RequestStreamConnection", url, r);

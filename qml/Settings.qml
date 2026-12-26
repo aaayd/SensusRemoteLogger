@@ -12,14 +12,14 @@ Item {
             Item {
                 width: parent.width; height: 72
                 T { kind: "head"; text: "Log server" }
-                T { objectName: "address"; y: 38; kind: "small"; width: parent.width - 180; text: app.st && app.st.server !== "" ? app.serverShown() : "Not set. Everybody uses an own server." }
+                T { objectName: "address"; y: 38; kind: "small"; width: parent.width - 180; text: app.st && app.st.server !== "" ? app.serverShown() + (app.st.home ? ", at home, not encrypted" : "") : "Not set. Everybody uses an own server." }
                 Btn { objectName: "server"; anchors.right: parent.right; y: 2; width: 132; kind: app.st && app.st.server === "" ? "fill" : "soft"; label: app.st && app.st.server === "" ? "Enter" : "Change"; onClicked: { app.serverNote = ""; app.page = "server" } }
             }
             Item {
                 width: parent.width; height: 72
                 T { kind: "head"; text: "Token" }
-                T { y: 38; kind: "small"; width: parent.width - 180; text: !app.st || app.st.token === "none" ? "Not set" : app.st.token === "bad" ? "Set, but the server does not accept it" : app.st.token === "ok" ? "Set, and accepted by the server" : "Set, not tried yet" }
-                Btn { objectName: "token"; anchors.right: parent.right; y: 2; width: 132; on: app.st !== null && app.st.server !== ""; kind: app.st && app.st.server !== "" && app.st.token === "none" ? "fill" : "soft"; label: app.st && app.st.token === "none" ? "Enter" : "Change"; onClicked: { app.tokenNote = ""; app.page = "token" } }
+                T { y: 38; kind: "small"; width: parent.width - 180; text: !app.st || app.st.token === "none" ? (app.st && app.st.home ? "None. A server at home can do without" : "Not set") : app.st.token === "bad" ? "Set, but the server does not accept it" : app.st.token === "ok" ? "Set, and accepted by the server" : "Set, not tried yet" }
+                Btn { objectName: "token"; anchors.right: parent.right; y: 2; width: 132; on: app.st !== null && app.st.server !== ""; kind: app.st && app.st.server !== "" && app.st.token === "none" && !app.st.home ? "fill" : "soft"; label: app.st && app.st.token === "none" ? "Enter" : "Change"; onClicked: { app.tokenNote = ""; app.page = "token" } }
             }
             Item {
                 width: parent.width; height: about.y + about.height

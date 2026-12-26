@@ -12,6 +12,7 @@ Item {
     property bool busy: false
     property bool fixed: false                    // letters of the same width
     property alias rows: keys.rows
+    property alias most: keys.most
     signal back()
     signal press(string key)
     signal done()

@@ -47,7 +47,8 @@ int pl_net_init(void);
 int pl_connect(const char *host, u16 port, u32 timeout_ms, int *code, char *why, u32 whycap);   /* socket or -1 with Winsock's number in *code; the
                                                        * timeout is for the name and for each address, all together get twice that */
 void pl_net_stop(int (*stopped)(void));               /* pl_connect gives up when this says so; 0: never */
-int pl_allow_out(int on);                             /* adds / takes back the two firewall rules for going online; 0 ok */
+int pl_allow_out(u16 port);                           /* the firewall rules for going online: TCP to this port, and DNS; 0 takes them back. 0 ok */
+int home_ip(const char *host);                        /* an address of a home network, such as 192.168.1.20 */
 int pl_listen_loopback(u16 port);
 int pl_accept(int ls, u32 timeout_ms);                /* socket, -1 error, -2 timeout */
 int pl_send(int s, const void *buf, u32 n);           /* 0 ok, -1 error */

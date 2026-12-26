@@ -22,7 +22,7 @@ Item {
     property bool giving: false                   // one of them is on its way to the service
     property bool moving: false                   // the server was
     property string serverNote: ""
-    property bool ready: st !== null && st.server !== "" && st.token !== "none" && st.token !== "bad"      // both are set
+    property bool ready: st !== null && st.server !== "" && (st.token !== "none" || st.home) && st.token !== "bad"      // both are set
     property string tokenNote: ""
 
     Service { id: service; base: "http://127.0.0.1:47140/api/" }
@@ -41,7 +41,7 @@ Item {
             if (!s) { if (++silent >= 5) st = null; return }
             silent = 0
             st = s
-            if (moving && !s.testing) { moving = false; page = s.token === "none" ? "token" : "settings" }
+            if (moving && !s.testing) { moving = false; page = s.home ? "" : s.token === "none" ? "token" : "settings" }
             if (trying && !s.testing) {
                 trying = false
                 if (s.token === "ok" && s.token_error === "") { page = ""; toast.say("The token is right. Uploads begin.") }
@@ -52,7 +52,7 @@ Item {
     }
     // Only once the service has said that it took it is its state looked at for the result: one asked for just before says nothing about it.
     function useServer(a) { serverNote = ""; giving = true; send("server?value=" + encodeURIComponent(a), function (r) { giving = false; moving = r !== null && r.ok; if (r && !r.ok) serverNote = r.error }, true) }
-    function serverShown() { return st ? st.server.replace("https://", "").replace(/\/files\/$/, "") : "" }
+    function serverShown() { return st ? st.server.replace(/^https?:\/\//, "").replace(/\/files\/$/, "") : "" }
     function useToken(t) { tokenNote = ""; giving = true; send("token?value=" + t, function (r) { giving = false; trying = r !== null && r.ok; if (r && !r.ok) tokenNote = r.error }, true) }
 
     function ago(t) {
@@ -67,14 +67,14 @@ Item {
     function headline() {
         if (!st.ready || !st.drive) return "Waiting for the car's disk"
         if (st.server === "") return "Set up your log server"
-        if (st.token === "none") return "Token needed"
-        if (st.token === "bad") return "The token is not accepted"
+        if (st.token === "none" && !st.home) return "Token needed"
+        if (st.token === "bad") return st.home ? "The server wants a token" : "The token is not accepted"
         if (st.connected) return waiting() > 0 ? "Connected, uploading" : "Connected, all uploaded"
         return st.problem !== "" ? "Not connected" : "Connecting"
     }
     function detail() {
         if (st.ready && st.server === "") return "Enter its address and token in Settings. Nothing is sent before."
-        if (st.ready && st.token === "none") return "Enter it in Settings."
+        if (st.ready && st.token === "none" && !st.home) return "Enter it in Settings."
         if (st.problem !== "") return st.problem + (st.retry > 5 ? ". Next try in " + (st.retry < 90 ? st.retry + " s" : Math.round(st.retry / 60) + " min") : "")
         return st.last_error !== "" ? "Last problem, " + ago(st.last_error_at) + ": " + st.last_error : ""
     }

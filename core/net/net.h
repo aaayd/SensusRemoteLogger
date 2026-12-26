@@ -11,6 +11,7 @@ int permit_view(void);                                /* the screen is running (
 
 /* ---- HTTPS (http.c) --------------------------------------------------------
  * One server, one connection, kept open from one request to the next. TLS 1.2 only; the certificate is always checked.
+ * The one exception is a server in the user's own home network, given by its address (192.168.1.20): plain HTTP, never anywhere else.
  * Redirects are not followed: the token goes to this server and to no other. */
 
 /* what went wrong when no answer came */
@@ -27,7 +28,8 @@ typedef struct {
 } http_res;
 
 int http_load_roots(const char *pem_path);            /* number of trusted roots, <=0 on failure */
-int http_server(const char *url);                     /* "https://host[:port]/path/"; 0 if it is not one */
+int http_server(const char *url);                     /* "https://host[:port]/path/", or "http://" and a home address; 0 if it is not one */
+int http_plain(void);                                 /* the server is one at home, without encryption; it may do without a token */
 const char *http_server_text(char *out, u32 cap, const char *in);   /* what somebody typed -> the whole address; 0, or what is wrong */
 int http_server_shipped(char *out, u32 cap);          /* the one in the package, if its owner put one there; 0: done */
 const char *http_origin(void);                        /* "https://host[:port]" */

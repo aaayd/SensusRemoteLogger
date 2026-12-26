@@ -55,6 +55,18 @@ int parse_ip(const char *s, u32 *out)
   return 1;
 }
 
+/* an address inside somebody's home: 192.168.x.x, 10.x.x.x, 172.16.x.x to 172.31.x.x */
+int home_ip(const char *s)
+{
+  u32 ip, a, b;
+  if (!parse_ip(s, &ip)) return 0;
+  a = ip & 255u; b = ip >> 8 & 255u;
+#ifndef ST_IHU
+  if (a == 127) return 1;                             /* the tests' server */
+#endif
+  return a == 10 || (a == 192 && b == 168) || (a == 172 && b >= 16 && b <= 31);
+}
+
 /* A name is looked up on a thread of its own: without a connection the system may take minutes to say no, and
  * cannot be told to stop. Whoever comes last, the thread or the one that waits, frees the memory. */
 #define LOOKUPS_MAX 6
@@ -158,7 +170,7 @@ int pl_connect(const char *host, u16 port, u32 timeout_ms, int *code, char *why,
   }
   for (i = 0, t0 = pl_ticks(); i < n; i++) {
     s = connect_one(ips[i], port, timeout_ms, 0, &e);
-    if (s < 0 && (e == 10050 || e == 10051 || e == 10065) && add_host_route(ips[i]) == 0)
+    if (s < 0 && (e == 10050 || e == 10051 || e == 10065) && !home_ip(host) /* never by way of the phone */ && add_host_route(ips[i]) == 0)
       s = connect_one(ips[i], port, timeout_ms, 1, &e);
     if (s >= 0) {
       pl_trace("connected, address %u of %u", i + 1, n);

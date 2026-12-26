@@ -70,7 +70,7 @@ static void worked(void)
   g.problem[0] = 0;
   g.connected = 1;
   g.last_ok = pl_unix();
-  g.token = TOKEN_OK;
+  if (g_key[0]) g.token = TOKEN_OK;
   pl_unlock();
   g_fails = 0; g_wait_ms = 0; g_paused = 0;
   pl_detail = 0;
@@ -91,6 +91,7 @@ static void back_off(u32 at_least)
 
 static const char *trouble_text(int t)
 {
+  if (http_plain() && (t == NET_NAME || t == NET_ROUTE || t == NET_SILENT)) return "Your server at home cannot be reached. Uploads go on when the car is on your home network";
   switch (t) {
   case NET_NAME: return "No internet connection yet";
   case NET_ROUTE: return "No internet connection";
@@ -169,7 +170,7 @@ static int refused(log_t *r, int step, u32 sent, const http_res *res)
   st_fmt(detail, sizeof detail, "status %u to %s for %s\\%s", res->status, step == DO_HEAD ? "HEAD" : step == DO_CREATE ? "POST" : "PATCH", r->app->name, r->name);
   switch (res->status) {
   case 401:
-    problem("The log server does not accept the token. Enter a new one", detail);
+    problem(g_key[0] ? "The log server does not accept the token. Enter a new one" : "The log server wants a token. Enter it in Settings", detail);
     pl_lock(); g.halt = HALT_TOKEN; g.token = TOKEN_BAD; pl_unlock();
     return 0;
   case 403:
@@ -329,7 +330,7 @@ static int act(log_t *r)
 static int clock_ok(void)
 {
   char now[40], text[200];
-  if (!clock_wrong()) return 1;
+  if (http_plain() || !clock_wrong()) return 1;       /* only a certificate is judged by the clock */
   st_time(now, sizeof now, pl_unix(), 1);
   st_fmt(text, sizeof text, "The car's clock is wrong (it says %s). Uploads start when it is right", now);
   if (!st_starts(g.problem, "The car's clock")) problem(text, "clock");
@@ -344,7 +345,7 @@ static void a_round(void)
   log_t *r = next_log();
   if (!r || !clock_ok()) return;
   pl_lock(); g.busy = 1; pl_unlock();
-  pl_allow_out(1);
+  pl_allow_out(http_port());
   if (http_open(&res)) { problem(trouble_text(res.trouble), res.why); back_off(0); }
   else while (r && act(r) && !stopping() && !g_ask.testing && !g_ask.moving && pl_ticks() - t0 < ROUND_MOST && pl_isdir(DRIVE)) r = next_log();
   http_close();
@@ -363,9 +364,9 @@ static void try_token(void)
   pl_lock(); st_copy(t, sizeof t, g_ask.token); pl_unlock();
   same = st_eq(t, g_key);
   http_token(t);
-  if (clock_wrong()) error = "Saved. It will be tried once the car's clock is right";
+  if (!http_plain() && clock_wrong()) error = "Saved. It will be tried once the car's clock is right";
   else {
-    pl_allow_out(1);
+    pl_allow_out(http_port());
     tus_options(&res);
     http_close();
     permit_release();
@@ -425,7 +426,7 @@ static void move_server(void)
       http_token("");
       g_must_save = 1;
     }
-    pl_log("%s", other ? "the server was changed: a new token is needed, and all logs are uploaded again" : "the server's address was changed");
+    pl_log("%s", other ? http_plain() ? "the server was changed to one in the home network, not encrypted: all logs are uploaded again" : "the server was changed: a new token is needed, and all logs are uploaded again" : "the server's address was changed");
     pl_lock();
     st_copy(g.server, sizeof g.server, url);
     if (other) g.token = TOKEN_NONE;
@@ -478,11 +479,11 @@ static void step(void)
     log_t *r;
     g_wait_ms = 0; g_fails = 0; g_look = 1; g_force = 1;
     for (r = g_logs; r; r = r->next) r->hold = 0;
-    pl_lock(); if (g_key[0]) g.halt = HALT_NO; pl_unlock();
+    pl_lock(); if (g_key[0] || http_plain()) g.halt = HALT_NO; pl_unlock();
   }
   if (g_look || pl_ticks() - g_scanned >= LOOK) { g_look = 0; scan(); scan_sticks(); g_scanned = pl_ticks(); }
   if (g_ask.settings) { pl_lock(); g_ask.settings = settings_save() != 0; pl_unlock(); }
-  if (g.server[0] && g_key[0] && !g.halt && (!g_wait_ms || pl_ticks() - g_wait >= g_wait_ms)) { a_round(); g_force = 0; }
+  if (g.server[0] && (g_key[0] || http_plain()) && !g.halt && (!g_wait_ms || pl_ticks() - g_wait >= g_wait_ms)) { a_round(); g_force = 0; }
   if (g_dirty && (g_must_save || pl_ticks() - g_saved >= S(30u))) { g_saved = pl_ticks(); if (state_save() == 0) g_must_save = 0; }
 }
 
@@ -530,7 +531,7 @@ static void state_json(st_buf *b)
   sb_fmt(b, ",\"connected\":%s,\"busy\":%s,\"halted\":%s,\"retry\":%u,\"last_ok\":%u,\"problem\":", g.connected ? "true" : "false", g.busy ? "true" : "false", g.halt ? "true" : "false", left, g.last_ok);
   sb_json(b, g.problem);
   sb_str(b, ",\"last_error\":"); sb_json(b, g.last_error);
-  sb_fmt(b, ",\"last_error_at\":%u,\"server\":", g.last_error_at); sb_json(b, g.server);
+  sb_fmt(b, ",\"last_error_at\":%u,\"home\":%s,\"server\":", g.last_error_at, http_plain() ? "true" : "false"); sb_json(b, g.server);
   sb_str(b, ",\"apps\":[");
   for (a = g_apps; a; a = a->next) {
     u32 waiting = 0;
@@ -560,7 +561,7 @@ const char *service_post(const char *path, const char *q, int *known)
   app_t *a;
   *known = 1;
   if (st_eq(path, "/api/now")) {
-    if (!g.server[0] || g.token == TOKEN_NONE) return "Enter the server and the token in Settings first.";
+    if (!g.server[0] || (g.token == TOKEN_NONE && !http_plain())) return "Enter the server and the token in Settings first.";
     pl_lock(); g_ask.now = 1; pl_unlock();
     return 0;
   }

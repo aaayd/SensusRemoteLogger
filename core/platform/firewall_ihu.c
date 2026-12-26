@@ -23,21 +23,22 @@ static const fw_guid COND_PROTOCOL = { 0x3971ef2b, 0x623e, 0x4f9a, { 0x8c, 0xb1,
 static const fw_guid COND_REMOTE_PORT = { 0xc35a604d, 0xd22b, 0x4e1a, { 0x91, 0xb4, 0x68, 0xf6, 0x74, 0xee, 0x67, 0x4b } };
 static const fw_guid OUR_SUBLAYER = { 0x7a2c51e8, 0x1b94, 0x4d3f, { 0xa6, 0x0e, 0x52, 0x4c, 0x41, 0x50, 0x00, ST_ID & 0xff } };
 
-/* The rules: outgoing TCP to port 443 and UDP to port 53, as
+/* The rules: outgoing TCP to the server's port (443; in a home network another one) and UDP to port 53, as
  * *hard* permits (flag 8, FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT). Without that flag a block in any other
  * sublayer, such as the unit's own, still wins, whatever the weights: the rule is accepted with 0 and
  * connect still says 10013. The session is a dynamic one: the rules last as long as it is open, so it
  * stays open while they are wanted, and closing it takes them back. */
-int pl_allow_out(int on)
+int pl_allow_out(u16 port)
 {
   /* fwpuclnt.dll, resolved at run time (it is a system component, not in our import table) */
   typedef DWORD (*openfn)(const wchar_t *, u32, void *, const void *, HANDLE *);
   typedef DWORD (*h1fn)(HANDLE);
   typedef DWORD (*subfn)(HANDLE, const fw_sublayer *, void *);
   typedef DWORD (*addfn)(HANDLE, const fw_filter *, void *, void *);
-  static const struct { u8 proto; u16 port; } RULE[2] = { { 6, 443 }, { 17, 53 } };
+  const struct { u8 proto; u16 port; } RULE[2] = { { 6, port }, { 17, 53 } };
   static const u32 HIGH[2] = { 0xffffffffu, 0xffffffffu };
   static HANDLE eng;                                  /* open: the rules are in force */
+  static u16 now;                                     /* for this port */
   HANDLE m = LoadLibraryW(L"fwpuclnt.dll");
   openfn fopen_ = m ? (openfn)GetProcAddressW(m, L"FwpmEngineOpen0") : 0;
   h1fn fclose_ = m ? (h1fn)GetProcAddressW(m, L"FwpmEngineClose0") : 0;
@@ -49,12 +50,13 @@ int pl_allow_out(int on)
   int i;
   if (!fopen_ || !fclose_ || !fsub || !fadd) return -1;
   if (eng) {
-    if (on) return 0;
+    if (port == now) return 0;
     r = fclose_(eng);
-    if (!r) eng = 0;
-    return (int)r;
+    if (r) return (int)r;
+    eng = 0;
   }
-  if (!on) return 0;
+  if (!port) return 0;
+  now = port;
   memset(&ses, 0, sizeof ses);
   ses.name = ses.text = ST_NAME_W; ses.flags = 1;      /* FWPM_SESSION_FLAG_DYNAMIC */
   r = fopen_(0, 10, 0, &ses, &eng);                   /* 10: RPC_C_AUTHN_WINNT */
