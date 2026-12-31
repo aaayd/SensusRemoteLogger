@@ -60,6 +60,7 @@ int server_save(const char *url);
 
 /* scan.c */
 void scan_sticks(void);                               /* the logs that the apps have put on USB sticks */
+int dump_logs_to_stick(u32 *copied, char *err, u32 errcap); /* copies all detected app logs to a USB stick */
 int scan(void);                                       /* looks at all folders; 0: complete */
 int log_read(log_t *r, u8 *buf, u32 n);               /* the next n bytes to be sent; how many, or -1: it is not the same file any more */
 int log_idle(log_t *r);                               /* finished by its app: long unchanged, and there is a newer one */

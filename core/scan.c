@@ -381,3 +381,81 @@ int log_idle(log_t *r)
     if (o->app == r->app && o != r && !o->closing && (o->written.hi > r->written.hi || (o->written.hi == r->written.hi && o->written.lo > r->written.lo))) return 1;
   return 0;
 }
+
+int dump_logs_to_stick(u32 *copied, char *err, u32 errcap)
+{
+  static u8 buf[2048];
+  static char src[700], dst_dir[700], dst[800];
+  folders sticks = {0};
+  typedef struct { char *app; char *name; } item_t;
+  item_t *items = 0;
+  u32 count = 0, i, n = 0;
+  log_t *r;
+  int rc = 0;
+
+  if (copied) *copied = 0;
+  if (err && errcap) err[0] = 0;
+  pl_list_sticks(on_sub, &sticks);
+  if (sticks.n == 0) {
+    drop(&sticks);
+    if (err && errcap) st_copy(err, errcap, "No USB stick in the car.");
+    return -1;
+  }
+
+  pl_lock();
+  for (r = g_logs; r; r = r->next) if (!r->app->usb && !r->closing && !r->missing) count++;
+  if (count > 0) {
+    items = (item_t *)pl_alloc(count * (u32)sizeof(item_t));
+    if (items) {
+      i = 0;
+      for (r = g_logs; r && i < count; r = r->next) {
+        if (r->app->usb || r->closing || r->missing) continue;
+        items[i].app = dup_text(r->app->name);
+        items[i].name = dup_text(r->name);
+        if (!items[i].app || !items[i].name) { pl_free(items[i].app); pl_free(items[i].name); break; }
+        i++;
+      }
+      count = i;
+    } else {
+      count = 0;
+      rc = -1;
+      if (err && errcap) st_copy(err, errcap, "Out of memory.");
+    }
+  }
+  pl_unlock();
+
+  for (i = 0; i < count; i++) {
+    pl_file sf, df;
+    int got;
+    log_path(src, sizeof src, items[i].app, items[i].name);
+    st_fmt(dst_dir, sizeof dst_dir, "\\%s\\" ST_APP "-dump\\%s", sticks.name[0], items[i].app);
+    pl_mkdirs(dst_dir);
+    st_fmt(dst, sizeof dst, "%s\\%s", dst_dir, items[i].name);
+    sf = pl_open_log(src);
+    if (!sf) continue;
+    df = pl_open(dst, 1);
+    if (!df) {
+      pl_close(sf);
+      rc = -1;
+      if (err && errcap && !err[0]) st_copy(err, errcap, "Could not write to the USB stick.");
+      continue;
+    }
+    while ((got = pl_read(sf, buf, sizeof buf)) > 0) {
+      if (pl_write(df, buf, (u32)got) != 0) {
+        rc = -1;
+        if (err && errcap && !err[0]) st_copy(err, errcap, "Could not write to the USB stick.");
+        break;
+      }
+    }
+    pl_close(df);
+    pl_close(sf);
+    n++;
+  }
+
+  for (i = 0; i < count; i++) { pl_free(items[i].app); pl_free(items[i].name); }
+  pl_free(items);
+  pl_log("dumped %u log(s) to \\\\%s\\" ST_APP "-dump", n, sticks.name[0]);
+  drop(&sticks);
+  if (copied) *copied = n;
+  return rc;
+}
