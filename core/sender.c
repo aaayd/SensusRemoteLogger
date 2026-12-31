@@ -41,7 +41,7 @@ static int g_must_save, g_look, g_force, g_paused;
 static u8 *g_buf;
 
 /* from the screen, under pl_lock */
-static struct { int now, stop, settings, testing, moving; char token[17], server[320]; char token_error[200]; } g_ask;
+static struct { int now, stop, settings, testing, moving, dumping; char token[17], server[320]; char token_error[200]; } g_ask;
 
 static int stopping(void) { return __atomic_load_n(&g_ask.stop, __ATOMIC_ACQUIRE); }
 
@@ -471,6 +471,7 @@ static void step(void)
   }
   if (g_ask.moving) move_server();
   if (g_ask.testing) try_token();
+  if (g_ask.dumping) { dump_logs_to_stick(0, 0, 0); pl_lock(); g_ask.dumping = 0; pl_unlock(); }
   view = permit_view();
   if (view && !was_view && !g_paused) { g_wait_ms = 0; g_fails = 0; }        /* the screen has come: now the car may let us out */
   was_view = view;
@@ -528,7 +529,7 @@ static void state_json(st_buf *b)
   sb_fmt(b, ",\"now\":%u,\"drive\":%s,\"ready\":%s,\"token\":\"%s\",\"testing\":%s,\"token_error\":", pl_unix(), g.drive ? "true" : "false", g.loaded ? "true" : "false",
          TOKEN[g.token], g_ask.testing || g_ask.moving ? "true" : "false");
   sb_json(b, g_ask.token_error);
-  sb_fmt(b, ",\"connected\":%s,\"busy\":%s,\"halted\":%s,\"retry\":%u,\"last_ok\":%u,\"problem\":", g.connected ? "true" : "false", g.busy ? "true" : "false", g.halt ? "true" : "false", left, g.last_ok);
+  sb_fmt(b, ",\"connected\":%s,\"busy\":%s,\"dumping\":%s,\"halted\":%s,\"retry\":%u,\"last_ok\":%u,\"problem\":", g.connected ? "true" : "false", g.busy ? "true" : "false", g_ask.dumping ? "true" : "false", g.halt ? "true" : "false", left, g.last_ok);
   sb_json(b, g.problem);
   sb_str(b, ",\"last_error\":"); sb_json(b, g.last_error);
   sb_fmt(b, ",\"last_error_at\":%u,\"home\":%s,\"server\":", g.last_error_at, http_plain() ? "true" : "false"); sb_json(b, g.server);
@@ -564,6 +565,18 @@ const char *service_post(const char *path, const char *q, int *known)
     if (!g.server[0] || (g.token == TOKEN_NONE && !http_plain())) return "Enter the server and the token in Settings first.";
     pl_lock(); g_ask.now = 1; pl_unlock();
     return 0;
+  }
+  if (st_eq(path, "/api/dump")) {
+    int has_usb = 0;
+    pl_lock();
+    if (g_ask.dumping) error = "Already dumping logs to USB.";
+    else {
+      for (a = g_apps; a; a = a->next) if (a->usb && a->present) { has_usb = 1; break; }
+      if (!has_usb) error = "No USB stick in the car.";
+      else g_ask.dumping = 1;
+    }
+    pl_unlock();
+    return error;
   }
   if (st_eq(path, "/api/server")) {
     static char url[320];

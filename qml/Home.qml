@@ -35,10 +35,21 @@ Item {
         delegate: Rectangle {
             property var a: index < app.st.apps.length ? app.st.apps[index] : ({ name: "", usb: false, present: false, on: false, files: 0, waiting: 0, last: 0 })
             width: list.width; height: app.tile ? 72 : 92; radius: 16; color: "#2a000000"
-            T { x: 20; y: app.tile ? 8 : 14; kind: "head"; width: parent.width - 170; text: a.usb ? "USB stick" : a.name }
+            T { x: 20; y: app.tile ? 8 : 14; kind: "head"; width: parent.width - (a.usb && a.present ? (app.tile ? 245 : 270) : 170); text: a.usb ? "USB stick" : a.name }
             T {
-                x: 20; y: app.tile ? 40 : 50; kind: "small"; width: parent.width - 170
+                x: 20; y: app.tile ? 40 : 50; kind: "small"; width: parent.width - (a.usb && a.present ? (app.tile ? 245 : 270) : 170)
                 text: a.usb && !a.present ? "No stick in the car" + (a.last ? ", last " + app.ago(a.last) : "") : a.files + (a.files === 1 ? " log" : " logs") + (a.on ? a.waiting > 0 ? ", " + app.size(a.waiting) + " waiting" : ", all uploaded" : ", not uploaded") + (a.last ? ", last " + app.ago(a.last) : "")
+            }
+            Btn {
+                objectName: "dump"
+                visible: a.usb && a.present
+                anchors.right: parent.right; anchors.rightMargin: 112
+                anchors.verticalCenter: parent.verticalCenter
+                width: app.tile ? 110 : 132; height: app.tile ? 48 : 56
+                kind: "soft"
+                label: pg.st.dumping ? "Dumping..." : "Dump"
+                on: !pg.st.dumping
+                onClicked: app.send("dump")
             }
             Toggle { objectName: "app:" + a.name; anchors.right: parent.right; anchors.rightMargin: 20; anchors.verticalCenter: parent.verticalCenter; on: a.on; onClicked: app.send("app?name=" + encodeURIComponent(a.name) + "&on=" + (a.on ? 0 : 1)) }
         }
